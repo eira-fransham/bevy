@@ -902,7 +902,7 @@ impl AssetServer {
                     }
                 }
 
-                if !reloaded && server.read_infos().should_reload(&path) {
+                if !reloaded && server.data.infos.read().should_reload(&path) {
                     server.write_infos().stats.started_load_tasks += 1;
                     match server.load_internal(None, path.clone(), true, None).await {
                         Ok(_) => reloaded = true,
