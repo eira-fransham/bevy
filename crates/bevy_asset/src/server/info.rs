@@ -95,6 +95,7 @@ pub(crate) struct AssetInfos {
     pub(crate) pending_tasks: HashMap<ErasedAssetIndex, Task<()>>,
     /// The stats that have collected during usage of the asset server.
     pub(crate) stats: AssetServerStats,
+    pub(crate) root_asset_to_loading_count: HashMap<(TypeId, AssetPath<'static>), u32>,
 }
 
 impl core::fmt::Debug for AssetInfos {
