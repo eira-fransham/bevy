@@ -7,6 +7,8 @@ use bevy_window::{
     CursorGrabMode, CursorOptions, MonitorSelection, VideoModeSelection, Window, WindowMode,
     WindowPosition, WindowResolution, WindowWrapper,
 };
+use raw_window_handle::HasWindowHandle;
+use tracing::info;
 use tracing::warn;
 
 use winit::{
@@ -41,6 +43,8 @@ pub struct WinitWindows {
     _not_send_sync: core::marker::PhantomData<*const ()>,
 }
 
+pub struct WaitingOnParent;
+
 impl WinitWindows {
     /// Creates a new instance of `WinitWindows`.
     pub const fn new() -> Self {
@@ -63,7 +67,7 @@ impl WinitWindows {
         handlers: &mut WinitActionRequestHandlers,
         accessibility_requested: &AccessibilityRequested,
         monitors: &WinitMonitors,
-    ) -> &WindowWrapper<WinitWindow> {
+    ) -> Result<&WindowWrapper<WinitWindow>, WaitingOnParent> {
         let mut winit_window_attributes = WinitWindow::default_attributes();
 
         // Due to a UIA limitation, winit windows need to be invisible for the
@@ -132,6 +136,19 @@ impl WinitWindows {
             .with_decorations(window.decorations)
             .with_transparent(window.transparent)
             .with_active(window.focused);
+
+        #[expect(unsafe_code, reason = "TESTING")]
+        if let Some(parent) = window.parent {
+            let Some(winit_window) = self.get_window(parent) else {
+                return Err(WaitingOnParent);
+            };
+            let Ok(handle) = winit_window.window_handle() else {
+                return Err(WaitingOnParent);
+            };
+            info!("Setting parent of {entity} to {parent}");
+            winit_window_attributes =
+                unsafe { winit_window_attributes.with_parent_window(Some(handle.as_raw())) };
+        }
 
         #[cfg(target_os = "windows")]
         {
@@ -336,10 +353,11 @@ impl WinitWindows {
         self.entity_to_winit.insert(entity, winit_window.id());
         self.winit_to_entity.insert(winit_window.id(), entity);
 
-        self.windows
+        Ok(self
+            .windows
             .entry(winit_window.id())
             .insert(WindowWrapper::new(winit_window))
-            .into_mut()
+            .into_mut())
     }
 
     /// Get the winit window that is associated with our entity.

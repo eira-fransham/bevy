@@ -3,12 +3,25 @@
 //! The animation graph is shown on screen. You can change the weights of the
 //! playing animations by clicking and dragging left or right within the nodes.
 
+#[path = "../helpers/camera_controller.rs"]
+mod camera_controller;
+
+use bevy::{
+    camera::{visibility::RenderLayers, RenderTarget, SubCameraView},
+    core_pipeline::Skybox,
+    image::CompressedImageFormats,
+    prelude::*,
+    render::render_resource::{TextureViewDescriptor, TextureViewDimension},
+    window::{CompositeAlphaMode, PresentMode, PrimaryWindow, WindowRef, WindowResolution},
+};
+use bevy_render::render_resource::BlendState;
+use camera_controller::{CameraController, CameraControllerPlugin};
+
 use bevy::{
     color::palettes::{
         basic::WHITE,
         css::{ANTIQUE_WHITE, DARK_GREEN},
     },
-    prelude::*,
     ui::RelativeCursorPosition,
 };
 
@@ -20,6 +33,25 @@ use {
     ron::ser::PrettyConfig,
     std::{fs::File, path::Path},
 };
+
+const CUBEMAPS: &[(&str, CompressedImageFormats)] = &[
+    (
+        "textures/Ryfjallet_cubemap.png",
+        CompressedImageFormats::NONE,
+    ),
+    (
+        "textures/Ryfjallet_cubemap_astc4x4.ktx2",
+        CompressedImageFormats::ASTC_LDR,
+    ),
+    (
+        "textures/Ryfjallet_cubemap_bc7.ktx2",
+        CompressedImageFormats::BC,
+    ),
+    (
+        "textures/Ryfjallet_cubemap_etc2.ktx2",
+        CompressedImageFormats::ETC2,
+    ),
+];
 
 /// Where to find the serialized animation graph.
 static ANIMATION_GRAPH_PATH: &str = "animation_graphs/Fox.animgraph.ron";
@@ -77,16 +109,20 @@ fn main() {
         .add_plugins(DefaultPlugins.set(WindowPlugin {
             primary_window: Some(Window {
                 title: "Bevy Animation Graph Example".into(),
+                present_mode: PresentMode::Mailbox,
+                resolution: WindowResolution::new(1280, 800),
                 ..default()
             }),
             ..default()
         }))
+        .add_plugins(CameraControllerPlugin)
         .add_systems(Startup, (setup_assets, setup_scene, setup_ui))
         .add_systems(Update, init_animations)
         .add_systems(
             Update,
-            (handle_weight_drag, update_ui, sync_weights).chain(),
+            (handle_weight_drag, update_ui, sync_weights, asset_loaded).chain(),
         )
+        .insert_resource(ClearColor(Color::NONE))
         .insert_resource(args)
         .insert_resource(AmbientLight {
             color: WHITE.into(),
@@ -217,17 +253,87 @@ fn setup_assets_via_serialized_animation_graph(
     ));
 }
 
+#[derive(Resource)]
+struct Cubemap {
+    is_loaded: bool,
+    index: usize,
+    image_handle: Handle<Image>,
+}
+
 /// Spawns the animated fox.
 fn setup_scene(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    primary: Query<Entity, With<PrimaryWindow>>,
 ) {
-    commands.spawn((
+    let skybox_handle = asset_server.load(CUBEMAPS[0].0);
+    let main_cam = commands
+        .spawn((
+            Camera3d::default(),
+            RenderLayers::from_layers(&[0, 1]),
+            CameraController::default(),
+            Camera {
+                sub_camera_view: Some(SubCameraView {
+                    full_size: UVec2::new(2560, 1600),
+                    offset: Vec2::new((2560. - 1280.) / 2., (1600. - 800.) / 2.),
+                    size: UVec2::new(1280, 800),
+                }),
+                ..default()
+            },
+            Projection::Perspective(PerspectiveProjection {
+                fov: 90f32,
+                ..default()
+            }),
+            Transform::from_xyz(-10.0, 5.0, 13.0).looking_at(Vec3::new(0., 1., 0.), Vec3::Y),
+            Skybox {
+                image: skybox_handle.clone(),
+                brightness: 1000.0,
+                ..default()
+            },
+        ))
+        .id();
+
+    let primary_ent = primary.single().unwrap();
+    // Spawn a second window
+    let second_window = commands
+        .spawn(Window {
+            title: "Second window".to_owned(),
+            transparent: true,
+            composite_alpha_mode: CompositeAlphaMode::PreMultiplied,
+            decorations: false,
+            present_mode: PresentMode::Mailbox,
+            parent: Some(primary_ent),
+            resolution: WindowResolution::new(2560, 1600),
+            ..default()
+        })
+        .id();
+
+    let _second_cam = commands.spawn((
         Camera3d::default(),
-        Transform::from_xyz(-10.0, 5.0, 13.0).looking_at(Vec3::new(0., 1., 0.), Vec3::Y),
+        RenderLayers::from_layers(&[0, 2]),
+        Transform::from_xyz(0., 0., 0.).with_scale(Vec3::splat(2.)),
+        Projection::Perspective(PerspectiveProjection {
+            fov: 90f32,
+            ..default()
+        }),
+        Camera {
+            target: RenderTarget::Window(WindowRef::Entity(second_window)),
+            output_mode: bevy::camera::CameraOutputMode::Write {
+                blend_state: Some(BlendState::ALPHA_BLENDING),
+                clear_color: ClearColorConfig::Custom(Color::NONE),
+            },
+            ..default()
+        },
+        ChildOf(main_cam),
     ));
+
+    commands.insert_resource(Cubemap {
+        is_loaded: false,
+        index: 0,
+        image_handle: skybox_handle,
+    });
 
     commands.spawn((
         PointLight {
@@ -242,6 +348,7 @@ fn setup_scene(
         SceneRoot(
             asset_server.load(GltfAssetLabel::Scene(0).from_asset("models/animated/Fox.glb")),
         ),
+        RenderLayers::layer(2),
         Transform::from_scale(Vec3::splat(0.07)),
     ));
 
@@ -249,9 +356,37 @@ fn setup_scene(
 
     commands.spawn((
         Mesh3d(meshes.add(Circle::new(7.0))),
+        RenderLayers::layer(1),
         MeshMaterial3d(materials.add(Color::srgb(0.3, 0.5, 0.3))),
         Transform::from_rotation(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2)),
     ));
+}
+
+fn asset_loaded(
+    asset_server: Res<AssetServer>,
+    mut images: ResMut<Assets<Image>>,
+    mut cubemap: ResMut<Cubemap>,
+    mut skyboxes: Query<&mut Skybox>,
+) {
+    if !cubemap.is_loaded && asset_server.load_state(&cubemap.image_handle).is_loaded() {
+        info!("Swapping to {}...", CUBEMAPS[cubemap.index].0);
+        let image = images.get_mut(&cubemap.image_handle).unwrap();
+        // NOTE: PNGs do not have any metadata that could indicate they contain a cubemap texture,
+        // so they appear as one texture. The following code reconfigures the texture as necessary.
+        if image.texture_descriptor.array_layer_count() == 1 {
+            image.reinterpret_stacked_2d_as_array(image.height() / image.width());
+            image.texture_view_descriptor = Some(TextureViewDescriptor {
+                dimension: Some(TextureViewDimension::Cube),
+                ..default()
+            });
+        }
+
+        for mut skybox in &mut skyboxes {
+            skybox.image = cubemap.image_handle.clone();
+        }
+
+        cubemap.is_loaded = true;
+    }
 }
 
 /// Places the help text at the top left of the window.

@@ -3,12 +3,15 @@
 use std::f32::consts::*;
 
 use bevy::{
+    camera::{visibility::RenderLayers, RenderTarget},
     color::palettes::basic::{MAROON, RED},
     light::NotShadowCaster,
     math::ops,
     prelude::*,
     render::view::Hdr,
+    window::{CompositeAlphaMode, PresentMode, PrimaryWindow, WindowRef, WindowResolution},
 };
+use bevy_render::render_resource::BlendState;
 use rand::{Rng, SeedableRng};
 use rand_chacha::ChaCha8Rng;
 
@@ -25,14 +28,55 @@ fn main() {
             brightness: 20.0,
             ..default()
         })
+        .insert_resource(ClearColor(Color::NONE))
         .add_plugins(DefaultPlugins)
-        .add_systems(Startup, setup)
+        .add_systems(Startup, (setup_window, setup))
         .add_systems(Update, (light_sway, movement, rotation))
         .run();
 }
 
 #[derive(Component)]
 struct Movable;
+
+fn setup_window(
+    mut commands: Commands,
+    mut primary: Query<(Entity, &mut Window), With<PrimaryWindow>>,
+) {
+    let (primary_ent, mut primary_window) = primary.single_mut().unwrap();
+    primary_window.present_mode = PresentMode::Mailbox;
+    // Spawn a second window
+    let second_window = commands
+        .spawn(Window {
+            title: "Second window".to_owned(),
+            transparent: true,
+            composite_alpha_mode: CompositeAlphaMode::PreMultiplied,
+            decorations: false,
+            present_mode: PresentMode::Mailbox,
+            parent: Some(primary_ent),
+            resolution: WindowResolution::new(2560, 1600),
+            ..default()
+        })
+        .id();
+
+    commands.spawn((
+        Camera3d::default(),
+        Projection::Perspective(PerspectiveProjection {
+            fov: 90_f32.to_radians(),
+            ..default()
+        }),
+        Hdr,
+        Transform::from_xyz(-4.0, 5.0, 10.0).looking_at(Vec3::ZERO, Vec3::Y),
+        RenderLayers::layer(1),
+        Camera {
+            target: RenderTarget::Window(WindowRef::Entity(second_window)),
+            output_mode: bevy::camera::CameraOutputMode::Write {
+                blend_state: Some(BlendState::ALPHA_BLENDING),
+                clear_color: ClearColorConfig::Custom(Color::NONE),
+            },
+            ..default()
+        },
+    ));
+}
 
 /// set up a simple 3D scene
 fn setup(
@@ -65,6 +109,7 @@ fn setup(
                 Mesh3d(cube_mesh.clone()),
                 MeshMaterial3d(blue.clone()),
                 Transform::from_xyz(x, y, z),
+                RenderLayers::layer(1),
                 Movable,
             )
         })
