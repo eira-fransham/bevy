@@ -739,7 +739,7 @@ mod tests {
         collections::{HashMap, HashSet},
         sync::Mutex,
     };
-    use bevy_reflect::TypePath;
+    use bevy_reflect::{Reflect, TypePath};
     use core::time::Duration;
     use futures_lite::AsyncReadExt;
     use serde::{Deserialize, Serialize};
@@ -2869,6 +2869,7 @@ mod tests {
     }
     #[test]
     fn loading_subassets_in_parallel_results_in_one_task() {
+        #[derive(Reflect)]
         struct TestAssetLoader;
 
         impl AssetLoader for TestAssetLoader {
@@ -2896,8 +2897,8 @@ mod tests {
         let dir = Dir::default();
         dir.insert_asset(Path::new("test.ron"), &[]);
 
-        let asset_source = AssetSource::build()
-            .with_reader(move || Box::new(MemoryAssetReader { root: dir.clone() }));
+        let asset_source =
+            AssetSourceBuilder::new(move || Box::new(MemoryAssetReader { root: dir.clone() }));
 
         // Set up the app.
 

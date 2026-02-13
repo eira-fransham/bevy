@@ -767,7 +767,11 @@ impl AssetServer {
             // On drop, we should decrement the loading count so future loads can load the asset.
             let this = self;
             OnDrop::new(move || {
-                let mut infos = this.data.infos.write();
+                let mut infos = this
+                    .data
+                    .infos
+                    .write()
+                    .expect("TODO: Figure out what this error means");
                 let Entry::Occupied(mut entry) = infos
                     .root_asset_to_loading_count
                     .entry((asset_type_id, root_path))
@@ -963,7 +967,14 @@ impl AssetServer {
                     }
                 }
 
-                if !reloaded && server.data.infos.read().should_reload(&path) {
+                if !reloaded
+                    && server
+                        .data
+                        .infos
+                        .read()
+                        .expect("TODO: Figure out what this error means")
+                        .should_reload(&path)
+                {
                     server.write_infos().stats.started_load_tasks += 1;
                     match server.load_internal(None, path.clone(), true, None).await {
                         Ok(_) => reloaded = true,
